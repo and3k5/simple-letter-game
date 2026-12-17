@@ -1,37 +1,76 @@
 <template>
     <Teleport to="body">
-        <canvas id="fx-canvas" ref="fxCanvas"></canvas>
+        <canvas id="fx-canvas" ref="fxCanvas" aria-hidden="true"></canvas>
     </Teleport>
     <div
         id="letterContainer"
         :class="{ wrong: wrongIndicator, correct: correctIndicator }"
+        @click="handleGameTap"
     >
-        <template v-if="letterMode != 'lower'">
-            {{ letter?.toUpperCase() }}
-        </template>
-        <template v-if="letterMode != 'upper'">
-            {{ letter?.toLowerCase() }}
-        </template>
+        <div class="letter-display">
+            <template v-if="letterMode != 'lower'">
+                {{ letter?.toUpperCase() }}
+            </template>
+            <template v-if="letterMode != 'upper'">
+                {{ letter?.toLowerCase() }}
+            </template>
+        </div>
         <div class="timing-row" v-if="timing != null">
             {{ Math.round(timing) }} ms
         </div>
     </div>
+    <div class="game-controls">
+        <button
+            type="button"
+            class="repeat-sound-button"
+            @click="handleRepeatSound"
+        >
+            <span aria-hidden="true">🔊</span>
+            <span>{{ t("nav.repeatSound") }}</span>
+        </button>
+    </div>
     <input
         type="text"
-        style="pointer-events: none; opacity: 0"
+        class="game-keyboard-input"
+        :aria-label="t('game.typeLetter')"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        tabindex="-1"
         ref="virtKeybElem"
-        @focus="focusedVirtKeybElem"
+        @input="handleTextInput"
+        @compositionstart="handleCompositionStart"
+        @compositionend="handleCompositionEnd"
     />
 </template>
 
 <style lang="css" scoped>
 #letterContainer {
+    container-type: size;
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
     justify-content: center;
     align-items: center;
-    font-size: 40vmin;
+    gap: 0.25rem;
+    padding: 0.5rem calc(1rem + env(safe-area-inset-right)) 0
+        calc(1rem + env(safe-area-inset-left));
     font-family: sans-serif;
+    overflow: hidden;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.letter-display {
+    font-size: clamp(2rem, 40vmin, 24rem);
+    font-size: clamp(2rem, 58cqmin, 24rem);
+    line-height: 1;
+    white-space: nowrap;
 }
 
 .wrong {
@@ -44,23 +83,78 @@
 
 #fx-canvas {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
+    top: var(--app-top, 0px);
     left: 0;
     pointer-events: none;
+    z-index: 10;
 }
 
 .timing-row {
-    position: absolute;
-    font-size: 14pt;
-    margin-top: 45vmin;
+    font-size: 0.9375rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+@container (max-height: 8rem) {
+    .timing-row {
+        display: none;
+    }
+}
+
+.game-controls {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: center;
+    padding: 0.5rem calc(1rem + env(safe-area-inset-right))
+        calc(0.75rem + env(safe-area-inset-bottom))
+        calc(1rem + env(safe-area-inset-left));
+}
+
+.repeat-sound-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.25rem;
+    border: none;
+    border-radius: 999px;
+    background: var(--fg);
+    color: var(--bg);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.2;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.game-keyboard-input {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
+    font-size: 16px;
+    pointer-events: none;
 }
 </style>
 
 <script setup lang="ts">
 import { LetterItem } from "@/locales/LetterItem";
 import { LocaleKey } from "@/locales/LocaleKey";
+import { useI18n } from "vue-i18n";
 import { useAlphabet, useEffectState, useVolume } from "@/store";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -89,6 +183,7 @@ const props = defineProps<
 >();
 
 const alphabet = useAlphabet();
+const { t } = useI18n();
 
 watch(
     () => props.locale,
@@ -102,90 +197,111 @@ watch(
 
 const currentLetter = ref<LetterItem>();
 const router = useRouter();
-const audioFile = ref<HTMLAudioElement>();
 const correctIndicator = ref(false);
 const wrongIndicator = ref(false);
 const virtKeybElem = ref<HTMLInputElement>();
 
-watch(
-    () => currentLetter.value,
-    async (newValue) => {
-        audioFile.value = undefined;
-        const file = await newValue.getFile();
-        audioFile.value = new Audio(file);
-    },
-);
+const letterAudio = new Audio();
+let pendingLetterPlay = false;
+let letterLoadId = 0;
+let composing = false;
+let effectsUnlocked = false;
 
-async function loadLetterSound(letter: LetterItem) {
-    const file = await letter.getFile();
-    const cancel = new AbortController();
-    return new Promise<HTMLAudioElement>((res, rej) => {
-        const audio = new Audio();
-        audio.addEventListener(
-            "canplay",
-            () => {
-                cancel.abort();
-                res(audio);
-            },
-            {
-                once: true,
-                signal: cancel.signal,
-            },
-        );
+const startTime = ref<number>(performance.now());
+const volume = useVolume();
 
-        audio.addEventListener(
-            "error",
-            (event) => {
-                cancel.abort();
-                if (event.error) {
-                    rej(event.error);
-                } else if (event.message) {
-                    rej(new Error("Error: " + event.message));
-                } else {
-                    console.error(event);
-                    rej(new Error("Unknown error"));
-                }
-            },
-            {
-                once: true,
-                signal: cancel.signal,
-            },
-        );
-        audio.src = file;
+function isNotAllowedError(error: unknown) {
+    return error instanceof Error && error.name === "NotAllowedError";
+}
+
+function isAbortError(error: unknown) {
+    return error instanceof Error && error.name === "AbortError";
+}
+
+function playMedia(audio: HTMLAudioElement) {
+    audio.play().catch((error) => {
+        if (!isAbortError(error) && !isNotAllowedError(error)) {
+            console.error(error);
+        }
     });
 }
 
-const startTime = ref<number>(performance.now());
+function playLetterSound(restart = false) {
+    if (!letterAudio.src) return;
+    pendingLetterPlay = false;
+    if (restart && !letterAudio.paused) {
+        letterAudio.currentTime = 0;
+        return;
+    }
+    letterAudio.play().catch((error) => {
+        if (isNotAllowedError(error)) {
+            pendingLetterPlay = true;
+        } else if (!isAbortError(error)) {
+            console.error(error);
+        }
+    });
+}
 
-const volume = useVolume();
+const deferredEffects = [partyAudio, noiceAudio, fartAudio];
+
+function unlockEffects() {
+    if (effectsUnlocked) return;
+    effectsUnlocked = true;
+    for (const audio of deferredEffects) {
+        if (!audio.paused) continue;
+        audio.muted = true;
+        audio.play().then(
+            () => {
+                if (!audio.muted) return;
+                audio.pause();
+                audio.currentTime = 0;
+                audio.muted = false;
+            },
+            () => {
+                audio.muted = false;
+            },
+        );
+    }
+}
+
+function handleGameGesture() {
+    unlockEffects();
+    if (pendingLetterPlay) playLetterSound();
+}
+
+function repeatLetterSound() {
+    unlockEffects();
+    playLetterSound(true);
+}
 
 watch(
     () => volume.volume,
     (newValue) => {
-        if (audioFile.value) {
-            audioFile.value.volume = newValue;
-        }
+        letterAudio.volume = newValue;
+    },
+    {
+        immediate: true,
     },
 );
 
 watch(
     () => ({ letter: props.letter, index: props.currentIndex }),
-    async ({ letter, index }) => {
+    async ({ letter }) => {
         currentLetter.value = alphabet.getLetterItem(letter);
         startTime.value = performance.now();
+
+        const loadId = ++letterLoadId;
+        pendingLetterPlay = false;
+        letterAudio.pause();
+        letterAudio.removeAttribute("src");
+
         try {
-            const audio = await loadLetterSound(currentLetter.value);
-            audioFile.value = audio;
-            audioFile.value.volume = volume.volume;
-            await audio.play();
+            const file = await currentLetter.value.getFile();
+            if (loadId !== letterLoadId) return;
+            letterAudio.src = file;
+            playLetterSound();
         } catch (e) {
-            if (e instanceof Error && e.name === "NotAllowedError") {
-                // Do nothing. This is just because of autoplay policy
-                console.debug("Autoplay not allowed, ignoring");
-            } else {
-                console.error(e);
-                //throw e;
-            }
+            console.error(e);
         }
     },
     {
@@ -196,7 +312,13 @@ watch(
 const unloadController = new AbortController();
 
 onBeforeUnmount(() => {
+    letterLoadId++;
     unloadController.abort();
+    letterAudio.pause();
+    letterAudio.removeAttribute("src");
+    if (document.activeElement === virtKeybElem.value) {
+        virtKeybElem.value?.blur();
+    }
 });
 
 const images = [catOpen, catClosed].map((x) => {
@@ -216,11 +338,12 @@ const emit = defineEmits<{
 const fxState = useEffectState();
 
 async function playAndWait(audio: HTMLAudioElement) {
+    audio.muted = false;
     audio.volume = volume.volume;
     if (!audio.paused) {
         audio.currentTime = 0;
     } else {
-        audio.play();
+        playMedia(audio);
     }
     const duration = audio.duration * 1000;
     await wait(duration);
@@ -254,6 +377,7 @@ async function handleCorrectLetter() {
         const waitPromise = playAndWait(correctAudio);
         correctIndicator.value = true;
         await waitPromise;
+        if (unloadController.signal.aborted) return;
 
         switch (fxState.counter++ % 3) {
             case 0:
@@ -297,16 +421,16 @@ async function handleCorrectLetter() {
                     if (!omnomAudio.paused) {
                         omnomAudio.currentTime = 0;
                     } else {
-                        omnomAudio.play();
+                        playMedia(omnomAudio);
                     }
 
                     // Render alternating images across the screen of fxCanvas
-                    const ctx = fxCanvas.value.getContext("2d");
+                    const ctx = fxCanvas.value?.getContext("2d");
 
                     const imagesWidth = Math.max(...images.map((x) => x.width));
 
                     const mostLeft = 0 - imagesWidth;
-                    const mostRight = fxCanvas.value.width + 20;
+                    const mostRight = canvasSize.width + 20;
                     let x = mostLeft;
 
                     const audioContext = new AudioContext();
@@ -327,20 +451,22 @@ async function handleCorrectLetter() {
                     function drawImage(n: number) {
                         const currentImageIndex =
                             Math.ceil(n / 100) % images.length;
-                        if (!fxCanvas.value) {
-                            throw new Error("Could not draw on canvas");
+                        if (!fxCanvas.value || !ctx) {
+                            omnomAudio.pause();
+                            ctrl.abort();
+                            return;
                         }
                         ctx.clearRect(
                             0,
                             0,
-                            fxCanvas.value.width,
-                            fxCanvas.value.height,
+                            canvasSize.width,
+                            canvasSize.height,
                         );
                         const img = images[currentImageIndex];
                         ctx.drawImage(
                             img,
                             x,
-                            fxCanvas.value.height - img.height,
+                            canvasSize.height - img.height,
                         );
                         x += 15; // Move the image to the right
                         const progress =
@@ -356,12 +482,15 @@ async function handleCorrectLetter() {
 
                     requestAnimationFrame(drawImage);
                     await runPromise;
+                    await audioContext.close();
                 }
                 break;
         }
 
         correctIndicator.value = false;
     }
+
+    if (unloadController.signal.aborted) return;
 
     await router.replace({
         name: "next",
@@ -372,24 +501,13 @@ async function handleCorrectLetter() {
     });
 }
 
-function repeatSound() {
-    if (!audioFile.value)
-        throw new Error("Tried to play audio that was not loaded");
-
-    if (!audioFile.value.paused) {
-        audioFile.value.currentTime = 0;
-    } else {
-        audioFile.value.play();
-    }
-}
-
 async function handleWrongLetter() {
     props.hook?.set("handle wrong letter");
     wrongAudio.volume = volume.volume;
     if (!wrongAudio.paused) {
         wrongAudio.currentTime = 0;
     } else {
-        wrongAudio.play();
+        playMedia(wrongAudio);
     }
 
     const duration = wrongAudio.duration * 1000;
@@ -409,76 +527,146 @@ async function handleWrongLetter() {
 const effectLock = ref(false);
 const wrongLock = ref(false);
 
+async function submitCharacter(character: string) {
+    if (character === " ") {
+        repeatLetterSound();
+        return;
+    }
+    const activeLetter = currentLetter.value;
+    if (!activeLetter) return;
+
+    if (character.toLowerCase() === activeLetter.letter.toLowerCase()) {
+        if (effectLock.value) return;
+        effectLock.value = true;
+        try {
+            await handleCorrectLetter();
+        } finally {
+            effectLock.value = false;
+        }
+    } else if (alphabet.containsLetter(character)) {
+        if (wrongLock.value) return;
+        wrongLock.value = true;
+        try {
+            await handleWrongLetter();
+        } finally {
+            wrongLock.value = false;
+        }
+    }
+}
+
+function consumeInputValue() {
+    const elem = virtKeybElem.value;
+    if (!elem) return;
+    const text = elem.value;
+    elem.value = "";
+    for (const character of text) {
+        void submitCharacter(character);
+    }
+}
+
+function handleTextInput(event: Event) {
+    handleGameGesture();
+    if (composing || (event as InputEvent).isComposing) return;
+    consumeInputValue();
+}
+
+function handleCompositionStart() {
+    composing = true;
+}
+
+function handleCompositionEnd() {
+    composing = false;
+    handleGameGesture();
+    consumeInputValue();
+}
+
+function isInteractiveTarget(target: EventTarget | null) {
+    return (
+        target instanceof HTMLElement &&
+        target !== virtKeybElem.value &&
+        target.closest("a, button, input, select, textarea") !== null
+    );
+}
+
 window.addEventListener(
     "keydown",
-    async (ev) => {
+    (ev) => {
         props.hook?.set("keydown:" + ev.key);
-        if (
-            currentLetter.value &&
-            (ev.key === currentLetter.value.letter.toLowerCase() ||
-                ev.key === currentLetter.value.letter.toUpperCase())
-        ) {
-            if (ev.repeat) return;
-            if (effectLock.value) return;
-            effectLock.value = true;
-            try {
-                await handleCorrectLetter();
-            } finally {
-                effectLock.value = false;
+
+        if (ev.isComposing) return;
+
+        if (ev.key === "Escape") {
+            if (!ev.repeat) {
+                router.push(createExitGameRoute(router.currentRoute.value));
             }
-        } else if (alphabet.containsLetter(ev.key)) {
-            //if (ev.repeat) return;
-            if (wrongLock.value) return;
-            wrongLock.value = true;
-            try {
-                await handleWrongLetter();
-            } finally {
-                wrongLock.value = false;
-            }
-        } else if (ev.code === "Space") {
-            repeatSound();
-        } else if (ev.code === "Escape") {
-            router.push(createExitGameRoute(router.currentRoute.value));
+            return;
         }
+
+        if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+
+        if (ev.key === " ") {
+            if (isInteractiveTarget(ev.target)) return;
+            ev.preventDefault();
+            if (!ev.repeat) repeatLetterSound();
+            return;
+        }
+
+        if (document.activeElement === virtKeybElem.value) {
+            if (ev.repeat && ev.key.length === 1) ev.preventDefault();
+            return;
+        }
+
+        if (ev.key.length !== 1) return;
+        ev.preventDefault();
+        if (ev.repeat) return;
+        handleGameGesture();
+        void submitCharacter(ev.key);
     },
     {
-        passive: true,
+        passive: false,
         signal: unloadController.signal,
     },
 );
 
-window.addEventListener(
-    "focus",
-    () => {
-        virtKeybElem.value?.focus();
-    },
-    {
-        passive: true,
-        signal: unloadController.signal,
-    },
-);
+function focusKeyboard() {
+    const elem = virtKeybElem.value;
+    if (!elem || document.activeElement === elem) return;
+    elem.focus({ preventScroll: true });
+}
 
-window.addEventListener(
-    "click",
-    () => {
-        virtKeybElem.value?.focus();
-    },
-    {
-        passive: true,
-        signal: unloadController.signal,
-    },
-);
+function handleGameTap() {
+    handleGameGesture();
+    focusKeyboard();
+}
 
-function focusedVirtKeybElem() {
-    console.log("Focused virtual keyboard element");
+function handleRepeatSound() {
+    repeatLetterSound();
+    focusKeyboard();
 }
 
 const fxCanvas = ref<HTMLCanvasElement>();
+const canvasSize = { width: 1, height: 1 };
 
 function resizeCanvas() {
+    const viewport = window.visualViewport;
+    const width = Math.max(
+        1,
+        Math.round(viewport?.width ?? window.innerWidth),
+    );
+    const height = Math.max(
+        1,
+        Math.round(viewport?.height ?? window.innerHeight),
+    );
+    canvasSize.width = width;
+    canvasSize.height = height;
     if (!fxCanvas.value) return;
-    fxCanvas.value.width = window.innerWidth;
-    fxCanvas.value.height = window.innerHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    fxCanvas.value.width = Math.round(width * ratio);
+    fxCanvas.value.height = Math.round(height * ratio);
+    fxCanvas.value.style.width = `${width}px`;
+    fxCanvas.value.style.height = `${height}px`;
+    const ctx = fxCanvas.value.getContext("2d");
+    ctx?.setTransform(ratio, 0, 0, ratio, 0, 0);
 }
 
 props.hook?.set("created");
@@ -486,15 +674,16 @@ props.hook?.set("created");
 onMounted(() => {
     props.hook?.set("mounted");
     resizeCanvas();
+    focusKeyboard();
 });
 
-window.addEventListener(
-    "resize",
-    () => {
-        resizeCanvas();
-    },
-    {
-        signal: unloadController.signal,
-    },
-);
+window.addEventListener("resize", resizeCanvas, {
+    passive: true,
+    signal: unloadController.signal,
+});
+
+window.visualViewport?.addEventListener("resize", resizeCanvas, {
+    passive: true,
+    signal: unloadController.signal,
+});
 </script>

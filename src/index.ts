@@ -27,12 +27,20 @@ const i18n = createI18n({
                 startRandom: "Random",
                 startAlphabetical: "Alphabetic",
                 startCustom: "Custom",
+                repeatSound: "Repeat sound",
             },
             prompts: {
                 enterCustomWord: "Enter your custom word:",
             },
+            game: {
+                typeLetter: "Type the letter",
+            },
             options: {
                 animations: "Animations",
+                sound: "Sound",
+                darkMode: "Dark mode",
+                language: "Language",
+                letterMode: "Letter case",
             },
         },
         da: {
@@ -44,12 +52,20 @@ const i18n = createI18n({
                 startRandom: "Tilfældig",
                 startAlphabetical: "Alfabetisk",
                 startCustom: "Tilpasset",
+                repeatSound: "Gentag lyd",
             },
             prompts: {
                 enterCustomWord: "Indtast dit ord:",
             },
+            game: {
+                typeLetter: "Skriv bogstavet",
+            },
             options: {
                 animations: "Animationer",
+                sound: "Lyd",
+                darkMode: "Mørk tilstand",
+                language: "Sprog",
+                letterMode: "Bogstavtype",
             },
         },
     },
