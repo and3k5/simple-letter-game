@@ -11,6 +11,12 @@
     --topbar-bg: light-dark(#{$light-topbar-bg}, #{$dark-topbar-bg});
     --topbar-fg: var(--fg);
     --shadow-color: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+    --focus-ring: light-dark(#005fcc, #9ecbff);
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }
 
 html[data-theme="dark"] {
@@ -21,14 +27,45 @@ html[data-theme="light"] {
     color-scheme: light !important;
 }
 
+* {
+    box-sizing: border-box;
+}
+
 body {
     margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
     transition: background-color var(--transition-duration) ease;
     background: light-dark(var(--bg), var(--bg));
 }
 
 #app {
+    position: fixed;
+    top: var(--app-top, 0px);
+    left: 0;
     display: flex;
     flex-direction: column;
-    height: 100svh;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    height: var(--app-height, 100dvh);
+    overflow: hidden;
+}
+
+:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.visually-hidden {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0 0 0 0) !important;
+    clip-path: inset(50%) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
 }

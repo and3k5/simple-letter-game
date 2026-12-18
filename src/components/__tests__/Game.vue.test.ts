@@ -5,10 +5,12 @@ import { useAlphabet } from "@/store";
 import { createRouter, createWebHistory } from "vue-router";
 import { createHookHelper } from "@/utils/hook-helper";
 import { userEvent } from "vitest/browser";
+import { createI18n } from "vue-i18n";
 
 vi.mock("@/store", () => ({
     useAlphabet: vi.fn(),
     useEffectState: vi.fn().mockReturnValue({ counter: 0 }),
+    useVolume: vi.fn().mockReturnValue({ volume: 1 }),
 }));
 
 vi.mock("@tsparticles/confetti", () => ({
@@ -17,6 +19,7 @@ vi.mock("@tsparticles/confetti", () => ({
 
 describe("Game.vue", () => {
     let router;
+    let i18n;
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -24,7 +27,18 @@ describe("Game.vue", () => {
             history: createWebHistory(),
             routes: [
                 { name: "next", path: "/:locale/next", redirect: undefined },
+                { name: "intro", path: "/", redirect: undefined },
             ],
+        });
+        i18n = createI18n({
+            legacy: false,
+            locale: "en",
+            messages: {
+                en: {
+                    nav: { repeatSound: "Repeat sound" },
+                    game: { typeLetter: "Type the letter" },
+                },
+            },
         });
 
         const mockAlphabet = {
@@ -43,9 +57,11 @@ describe("Game.vue", () => {
             props: {
                 locale: "da",
                 letter: "A",
+                letterMode: "",
+                animations: "",
             },
             global: {
-                plugins: [router],
+                plugins: [router, i18n],
             },
         });
         expect(wrapper.text()).toContain("A a");
@@ -64,13 +80,15 @@ describe("Game.vue", () => {
             props: {
                 locale: "da",
                 letter: "A",
+                letterMode: "",
+                animations: "",
                 hook: hook,
                 "onGuessed-letter": function () {
                     spyObj.guessedLetter();
                 },
             },
             global: {
-                plugins: [router],
+                plugins: [router, i18n],
             },
         });
 
@@ -87,6 +105,33 @@ describe("Game.vue", () => {
         expect(letterContainer.classes()).toContain("correct");
     });
 
+    it("handles a correct letter from a text input event", async () => {
+        const hook = createHookHelper();
+        const hookSpy = vi.spyOn(hook, "set");
+
+        const wrapper = mount(Game, {
+            props: {
+                locale: "da",
+                letter: "A",
+                letterMode: "",
+                animations: "",
+                hook: hook,
+            },
+            global: {
+                plugins: [router, i18n],
+            },
+        });
+
+        const input = wrapper.get("input.game-keyboard-input");
+        await input.setValue("A");
+
+        expect(hookSpy).toBeCalledWith("handle correct letter");
+        expect(wrapper.get("#letterContainer").classes()).toContain(
+            "correct",
+        );
+        expect((input.element as HTMLInputElement).value).toBe("");
+    });
+
     it("sets wrong indicator when wrong key is pressed", async () => {
         const hook = createHookHelper();
         const hookSpy = vi.spyOn(hook, "set");
@@ -95,10 +140,12 @@ describe("Game.vue", () => {
             props: {
                 locale: "da",
                 letter: "A",
+                letterMode: "",
+                animations: "",
                 hook: hook,
             },
             global: {
-                plugins: [router],
+                plugins: [router, i18n],
             },
         });
 
@@ -123,9 +170,11 @@ describe("Game.vue", () => {
     //         props: {
     //             locale: "da",
     //             letter: "A",
+    //             letterMode: "",
+    //             animations: "",
     //         },
     //         global: {
-    //             plugins: [router],
+    //             plugins: [router, i18n],
     //         },
     //     });
 
@@ -137,9 +186,11 @@ describe("Game.vue", () => {
     //         props: {
     //             locale: "da",
     //             letter: "A",
+    //             letterMode: "",
+    //             animations: "",
     //         },
     //         global: {
-    //             plugins: [router],
+    //             plugins: [router, i18n],
     //         },
     //     });
 
